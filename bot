@@ -1,0 +1,60 @@
+import yfinance as yf
+import pandas as pd
+import numpy as np
+import asyncio
+from telegram import Bot
+
+TOKEN = "8964091791:AAFNAJ2yYLT7zIZusqFL9jpFruUmjPtftWiI"
+CHAT_ID = "8585804369"
+SYMBOL = "EURUSD=X"
+
+def calculate_indicators(df):
+    close = df['Close']
+    high = df['High']
+    low = df['Low']
+    sma = close.rolling(window=20).mean()
+    delta = close.diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+    rs = gain / loss
+    rsi = 100 - (100 / (1 + rs))
+    tp = (high + low + close) / 3
+    sma_tp = tp.rolling(window=20).mean()
+    mad = tp.rolling(window=20).apply(lambda x: np.mean(np.abs(x - np.mean(x))), raw=True)
+    cci = (tp - sma_tp) / (0.015 * mad)
+    std = close.rolling(window=20).std()
+    upper_band = sma + (std * 2)
+    lower_band = sma - (std * 2)
+    return sma, rsi, cci, upper_band, lower_band
+
+async def send_signal():
+    try:
+        df = yf.download(SYMBOL, period='2h', interval='1m', progress=False)
+        if df.empty or len(df) < 50:
+            return
+        sma, rsi, cci, upper, lower = calculate_indicators(df)
+        last_close = df['Close'].iloc[-1]
+        last_sma = sma.iloc[-1]
+        last_rsi = rsi.iloc[-1]
+        last_cci = cci.iloc[-1]
+        if pd.isna(last_sma) or pd.isna(last_rsi) or pd.isna(last_cci):
+            return
+        bullish = (last_close > last_sma) and (last_rsi > 50) and (last_cci > 0)
+        bearish = (last_close < last_sma) and (last_rsi < 50) and (last_cci < 0)
+        if bullish:
+            signal = "📈 CALL (UP)"
+            reason = f"SMA:{last_sma:.4f}, RSI:{last_rsi:.1f}, CCI:{last_cci:.1f}"
+        elif bearish:
+            signal = "📉 PUT (DOWN)"
+            reason = f"SMA:{last_sma:.4f}, RSI:{last_rsi:.1f}, CCI:{last_cci:.1f}"
+        else:
+            return
+        msg = f"🕐 **اگلی منٹ کا سگنل**\n📊 Asset: `{SYMBOL}`\n💰 قیمت: `{last_close:.5f}`\n\n🚦 {signal}\n📝 `{reason}`"
+        bot = Bot(token=TOKEN)
+        await bot.send_message(chat_id=CHAT_ID, text=msg, parse_mode='Markdown')
+        print("✅ سگنل بھیج دیا")
+    except Exception as e:
+        print(f"❌ خرابی: {e}")
+
+if __name__ == "__main__":
+    asyncio.run(send_signal())
